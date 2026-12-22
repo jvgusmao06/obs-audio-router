@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include <vector>
 #include <memory>
@@ -101,6 +102,7 @@ private:
     std::unordered_map<ChannelType, ChannelAudioState> m_channels;
     std::unordered_map<std::string, ChannelType> m_processChannelMap;
     std::unordered_map<std::string, obs_source_t*> m_processSources;
+    std::unordered_map<std::string, uint32_t> m_processOutputChannels;
 };
 
 } // namespace AudioRouter

@@ -297,13 +297,25 @@ void AudioRouterDock::saveRulesToDisk() {
 }
 
 void AudioRouterDock::refreshActiveApplications() {
+    if (ChannelAudioEngine::instance().isShuttingDown()) return;
+
     auto sessions = m_sessionWatcher->getActiveSessions();
     std::unordered_set<std::string> activeApps;
 
     for (const auto& s : sessions) {
         if (!s.processName.empty()) {
             activeApps.insert(s.processName);
-            onNewSessionDetected(QString::fromStdString(s.processName), s.processId);
+            if (!m_rules->isIgnored(s.processName)) {
+                QString appQStr = QString::fromStdString(s.processName);
+                ChannelType assignedChannel = m_rules->resolveChannel(s.processName);
+                auto it = m_channelStrips.find(assignedChannel);
+                bool alreadyDisplayed = (it != m_channelStrips.end() && it->second->hasApp(appQStr));
+                bool hasSource = (s.processName == "System Sounds") ||
+                                 (ChannelAudioEngine::instance().getProcessSource(s.processName) != nullptr);
+                if (!alreadyDisplayed || !hasSource) {
+                    onNewSessionDetected(appQStr, s.processId);
+                }
+            }
         }
     }
 
@@ -320,6 +332,9 @@ void AudioRouterDock::refreshActiveApplications() {
 }
 
 void AudioRouterDock::onNewSessionDetected(const QString& appName, uint32_t pid) {
+    if (ChannelAudioEngine::instance().isShuttingDown()) {
+        return;
+    }
     std::string appStd = appName.toStdString();
 
     // 0. Se o aplicativo estiver na lista de ignorados, não exibir nem interferir no áudio

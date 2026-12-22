@@ -14,6 +14,7 @@ OBS_DECLARE_MODULE()
 OBS_MODULE_USE_DEFAULT_LOCALE(PLUGIN_NAME, "en-US")
 
 static AudioRouter::AudioRouterDock *g_audioRouterDock = nullptr;
+static bool g_frontendExited = false;
 
 static void setup_localization(void) {
     const char *locale = obs_get_locale();
@@ -37,13 +38,18 @@ static void on_frontend_event(enum obs_frontend_event event, void *private_data)
         auto *mainWindow = static_cast<QWidget*>(obs_frontend_get_main_window());
         if (!g_audioRouterDock && mainWindow) {
             g_audioRouterDock = new AudioRouter::AudioRouterDock(mainWindow);
+            QObject::connect(g_audioRouterDock, &QObject::destroyed, []() {
+                g_audioRouterDock = nullptr;
+            });
             obs_frontend_add_dock_by_id("obs_audio_router_dock", "Audio Router", g_audioRouterDock);
             blog(LOG_INFO, "Audio Router Dock successfully registered.");
         }
     } else if (event == OBS_FRONTEND_EVENT_EXIT) {
+        g_frontendExited = true;
         blog(LOG_INFO, "OBS exiting. Shutting down Audio Router Dock and channels...");
         if (g_audioRouterDock) {
             g_audioRouterDock->shutdown();
+            g_audioRouterDock = nullptr;
         }
         AudioRouter::ChannelAudioEngine::instance().shutdownChannels();
     }
@@ -57,7 +63,9 @@ bool obs_module_load(void) {
 
 void obs_module_unload(void) {
     blog(LOG_INFO, "Unloading plugin %s...", PLUGIN_NAME);
-    obs_frontend_remove_event_callback(on_frontend_event, nullptr);
+    if (!g_frontendExited) {
+        obs_frontend_remove_event_callback(on_frontend_event, nullptr);
+    }
     if (g_audioRouterDock) {
         g_audioRouterDock->shutdown();
         g_audioRouterDock = nullptr;

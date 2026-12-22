@@ -53,6 +53,7 @@ void RoutingRules::initDefaultIgnoredApps() {
     ignoredApps.insert("obs64.exe");
     ignoredApps.insert("obs32.exe");
     ignoredApps.insert("obs.exe");
+    ignoredApps.insert("obs-browser-page.exe");
 }
 
 bool RoutingRules::isIgnored(const std::string& processName) const {

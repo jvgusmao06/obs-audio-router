@@ -8,6 +8,7 @@
 #include <iostream>
 #include <cassert>
 #include <cmath>
+#include <cstdint>
 
 enum obs_monitoring_type {
     OBS_MONITORING_TYPE_NONE = 0,
@@ -20,10 +21,12 @@ static bool s_lastSetMuted = false;
 static int s_lastMonitoringType = -1;
 static int s_sourceCreateCalls = 0;
 static int s_sourceReleaseCalls = 0;
+static int s_sourceGetOutputCalls = 0;
 static int s_sourceIncActiveCalls = 0;
 static int s_sourceDecActiveCalls = 0;
 static int s_sourceRemoveCalls = 0;
 static obs_source_t* s_mockSource = reinterpret_cast<obs_source_t*>(0x1234);
+static obs_source_t* s_outputChannels[64] = {};
 
 extern "C" {
     obs_source_t* obs_source_create(const char*, const char*, obs_data_t*, obs_data_t*) {
@@ -32,6 +35,18 @@ extern "C" {
     }
     void obs_source_release(obs_source_t*) {
         s_sourceReleaseCalls++;
+    }
+    void obs_set_output_source(uint32_t channel, obs_source_t* source) {
+        if (channel < 64) {
+            s_outputChannels[channel] = source;
+        }
+    }
+    obs_source_t* obs_get_output_source(uint32_t channel) {
+        if (channel < 64 && s_outputChannels[channel]) {
+            s_sourceGetOutputCalls++;
+            return s_outputChannels[channel];
+        }
+        return nullptr;
     }
     void obs_source_inc_active(obs_source_t*) {
         s_sourceIncActiveCalls++;
@@ -173,16 +188,18 @@ int main() {
     std::cout << "[TEST] 13. Testando limpeza e desativacao segura no unassignProcess..." << std::endl;
     int prevDec = s_sourceDecActiveCalls;
     int prevRem = s_sourceRemoveCalls;
-    int prevRel = s_sourceReleaseCalls;
+    int prevNetRel = s_sourceReleaseCalls - s_sourceGetOutputCalls;
 
     engine.assignProcessToChannel("game.exe", AudioRouter::ChannelType::GAME);
     assert(engine.getProcessSource("game.exe") != nullptr);
+    assert(s_outputChannels[8] == s_mockSource);
 
     engine.unassignProcess("game.exe");
     assert(engine.getProcessSource("game.exe") == nullptr);
+    assert(s_outputChannels[8] == nullptr);
     assert(s_sourceDecActiveCalls == prevDec + 1);
     assert(s_sourceRemoveCalls == prevRem + 1);
-    assert(s_sourceReleaseCalls == prevRel + 1);
+    assert((s_sourceReleaseCalls - s_sourceGetOutputCalls) == prevNetRel + 1);
 
     std::cout << "[TEST] 14. Testando shutdownChannels() para encerramento sem crash do OBS..." << std::endl;
     engine.assignProcessToChannel("spotify.exe", AudioRouter::ChannelType::MEDIA);
@@ -192,16 +209,18 @@ int main() {
 
     prevDec = s_sourceDecActiveCalls;
     prevRem = s_sourceRemoveCalls;
-    prevRel = s_sourceReleaseCalls;
+    prevNetRel = s_sourceReleaseCalls - s_sourceGetOutputCalls;
 
     engine.shutdownChannels();
 
     assert(engine.isShuttingDown() == true);
     assert(engine.getProcessSource("spotify.exe") == nullptr);
     assert(engine.getProcessSource("discord.exe") == nullptr);
+    assert(s_outputChannels[7] == nullptr);
+    assert(s_outputChannels[8] == nullptr);
     assert(s_sourceDecActiveCalls == prevDec + 2);
     assert(s_sourceRemoveCalls == prevRem + 2);
-    assert(s_sourceReleaseCalls == prevRel + 2);
+    assert((s_sourceReleaseCalls - s_sourceGetOutputCalls) == prevNetRel + 2);
 
     // Operações subsequentes após shutdown não devem recriar fontes nem travar
     engine.assignProcessToChannel("another.exe", AudioRouter::ChannelType::GAME);
@@ -209,7 +228,7 @@ int main() {
 
     // Idempotência de shutdown
     engine.shutdownChannels();
-    assert(s_sourceReleaseCalls == prevRel + 2);
+    assert((s_sourceReleaseCalls - s_sourceGetOutputCalls) == prevNetRel + 2);
 
     std::cout << "[SUCCESS] Todos os testes de ChatMix, Master e volumes passaram!" << std::endl;
     return 0;

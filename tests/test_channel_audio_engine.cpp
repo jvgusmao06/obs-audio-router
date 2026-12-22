@@ -7,6 +7,7 @@
 #include "core/process-utils.hpp"
 #include <iostream>
 #include <cassert>
+#include <cstdint>
 #include <cstring>
 #ifdef _WIN32
 #include <windows.h>
@@ -15,9 +16,12 @@
 static int s_obsSourceReleaseCalls = 0;
 static int s_obsSourceIncActiveCalls = 0;
 static int s_obsSourceDecActiveCalls = 0;
+static int s_obsSourceRemoveCalls = 0;
 static long long s_lastPriority = -1;
 static std::string s_lastWindow;
 static obs_source_t* s_dummySource = reinterpret_cast<obs_source_t*>(0x1234);
+static obs_source_t* s_foreignSource = reinterpret_cast<obs_source_t*>(0x9999);
+static obs_source_t* s_outputChannels[64] = {};
 
 extern "C" {
     obs_source_t* obs_source_create(const char*, const char*, obs_data_t*, obs_data_t*) {
@@ -26,11 +30,22 @@ extern "C" {
     void obs_source_release(obs_source_t*) {
         s_obsSourceReleaseCalls++;
     }
+    void obs_set_output_source(uint32_t channel, obs_source_t* source) {
+        if (channel < 64) {
+            s_outputChannels[channel] = source;
+        }
+    }
+    obs_source_t* obs_get_output_source(uint32_t channel) {
+        return (channel < 64) ? s_outputChannels[channel] : nullptr;
+    }
     void obs_source_inc_active(obs_source_t*) {
         s_obsSourceIncActiveCalls++;
     }
     void obs_source_dec_active(obs_source_t*) {
         s_obsSourceDecActiveCalls++;
+    }
+    void obs_source_remove(obs_source_t*) {
+        s_obsSourceRemoveCalls++;
     }
     void obs_source_set_volume(obs_source_t*, float) {}
     void obs_source_set_muted(obs_source_t*, bool) {}
@@ -73,6 +88,8 @@ int main() {
     engine.assignProcessToChannel("", AudioRouter::ChannelType::CHAT);
 
     s_lastPriority = -1;
+    // Simula canal 7 já ocupado por outro plugin para garantir que não sobrescrevemos
+    s_outputChannels[7] = s_foreignSource;
     int incCallsBefore = s_obsSourceIncActiveCalls;
     engine.assignProcessToChannel("discord.exe", AudioRouter::ChannelType::CHAT);
     auto chatState = engine.getChannelState(AudioRouter::ChannelType::CHAT);
@@ -82,6 +99,8 @@ int main() {
     assert(s_lastPriority == 2); // 2 = WINDOW_PRIORITY_EXE
     assert(s_lastWindow == "::discord.exe");
     assert(s_obsSourceIncActiveCalls > incCallsBefore);
+    assert(s_outputChannels[7] == s_foreignSource);
+    assert(s_outputChannels[8] == s_dummySource);
 
     // Teste System Sounds: não deve instanciar fonte WASAPI process
     int incBeforeSystem = s_obsSourceIncActiveCalls;
@@ -109,6 +128,8 @@ int main() {
     engine.unassignProcess("discord.exe");
     assert(mediaState->assignedProcesses.empty());
     assert(s_obsSourceDecActiveCalls > decCallsBefore);
+    assert(s_outputChannels[8] == nullptr);
+    assert(s_outputChannels[7] == s_foreignSource);
 
     std::cout << "[TEST] 5b. Testando ciclo de vida da fonte OBS por processo (getProcessSource)..." << std::endl;
     int prevReleaseCalls = s_obsSourceReleaseCalls;

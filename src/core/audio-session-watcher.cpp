@@ -9,6 +9,7 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#include <mutex>
 #include <mmdeviceapi.h>
 #include <audiopolicy.h>
 #include <endpointvolume.h>
@@ -62,17 +63,24 @@ public:
 
     // IAudioSessionNotification
     STDMETHODIMP OnSessionCreated(IAudioSessionControl *NewSession) override {
-        if (callback && NewSession) {
-            callback(NewSession);
+        std::function<void(IAudioSessionControl*)> cbCopy;
+        {
+            std::lock_guard<std::mutex> lock(callbackMutex);
+            cbCopy = callback;
+        }
+        if (cbCopy && NewSession) {
+            cbCopy(NewSession);
         }
         return S_OK;
     }
 
     void clearCallback() {
+        std::lock_guard<std::mutex> lock(callbackMutex);
         callback = nullptr;
     }
 
 private:
+    std::mutex callbackMutex;
     std::function<void(IAudioSessionControl*)> callback;
     LONG refCount;
 };

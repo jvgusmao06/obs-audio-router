@@ -23,6 +23,8 @@
         };
         extern obs_source_t* obs_source_create(const char *id, const char *name, obs_data_t *settings, obs_data_t *hotkey_data);
         extern void obs_source_release(obs_source_t *source);
+        extern void obs_set_output_source(uint32_t channel, obs_source_t *source);
+        extern obs_source_t* obs_get_output_source(uint32_t channel);
         extern void obs_source_inc_active(obs_source_t *source);
         extern void obs_source_dec_active(obs_source_t *source);
         extern void obs_source_remove(obs_source_t *source);
@@ -39,6 +41,9 @@
 #endif
 
 namespace AudioRouter {
+
+constexpr uint32_t kFirstOutputChannel = 7; // 0 = cena atual, 1..6 = globais do OBS
+constexpr uint32_t kMaxOutputChannel = 63;
 
 ChannelAudioEngine& ChannelAudioEngine::instance() {
     static ChannelAudioEngine s_instance;
@@ -63,6 +68,19 @@ void ChannelAudioEngine::initializeChannels() {
 
 void ChannelAudioEngine::shutdownChannels() {
     m_isShuttingDown = true;
+    for (auto& [name, slot] : m_processOutputChannels) {
+        obs_source_t *current = obs_get_output_source(slot);
+        auto srcIt = m_processSources.find(name);
+        if (current) {
+            bool isOurs = (srcIt != m_processSources.end() && current == srcIt->second);
+            obs_source_release(current);
+            if (isOurs) {
+                obs_set_output_source(slot, nullptr);
+            }
+        }
+    }
+    m_processOutputChannels.clear();
+
     for (auto& [name, source] : m_processSources) {
         if (source) {
             obs_source_dec_active(source);
@@ -343,6 +361,28 @@ void ChannelAudioEngine::assignProcessToChannel(const std::string& processName, 
             obs_source_set_monitoring_type(source, OBS_MONITORING_TYPE_NONE);
             obs_source_inc_active(source);
             m_processSources[processName] = source;
+
+            // Vincula a fonte a um canal global livre do OBS para que o áudio saia na stream/gravação
+            for (uint32_t slot = kFirstOutputChannel; slot <= kMaxOutputChannel; ++slot) {
+                bool used = false;
+                for (const auto& [existingName, existingSlot] : m_processOutputChannels) {
+                    if (existingSlot == slot) {
+                        used = true;
+                        break;
+                    }
+                }
+                if (used) continue;
+
+                obs_source_t *occupied = obs_get_output_source(slot);
+                if (occupied) {
+                    obs_source_release(occupied);
+                    continue;
+                }
+
+                obs_set_output_source(slot, source);
+                m_processOutputChannels[processName] = slot;
+                break;
+            }
         }
     }
 
@@ -352,6 +392,19 @@ void ChannelAudioEngine::assignProcessToChannel(const std::string& processName, 
 
 void ChannelAudioEngine::unassignProcess(const std::string& processName) {
     auto srcIt = m_processSources.find(processName);
+    auto slotIt = m_processOutputChannels.find(processName);
+    if (slotIt != m_processOutputChannels.end()) {
+        obs_source_t *current = obs_get_output_source(slotIt->second);
+        if (current) {
+            bool isOurs = (srcIt != m_processSources.end() && current == srcIt->second);
+            obs_source_release(current);
+            if (isOurs) {
+                obs_set_output_source(slotIt->second, nullptr);
+            }
+        }
+        m_processOutputChannels.erase(slotIt);
+    }
+
     if (srcIt != m_processSources.end()) {
         if (srcIt->second) {
             obs_source_dec_active(srcIt->second);
